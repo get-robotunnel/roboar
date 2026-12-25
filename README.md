@@ -1,10 +1,14 @@
 # RoboAR | Robot Agent Registry
 
-RoboAR describes agent identity, advertised capabilities and discovery metadata. [ReinLatch](https://reinlatch.link) investigates whether a specific controller may use those capabilities and how to verify withdrawal. Finding a robot or paying for a service does not grant control.
+RoboAR is a registry for agent identities, capabilities and discovery metadata. A listing can tell a client that a camera supports panning and where to reach it. It cannot tell the client whether it may move the camera.
 
-**Self-hosted examples.** The former registry host is retired. Replace the example addresses with services you control. Set `ROBOAR_REGISTRY_URL` before importing the SDK to avoid its historical fallback. The examples assume a locally running registry for development.
+[ReinLatch](https://reinlatch.link) focuses on **delegation and revocation of robot control authority**. A future grant could refer to a capability described here. The registry does not enforce grants on the robot or confirm revocation.
+
+**Self-hosted examples.** The former registry host is retired. Replace the example addresses with services you control. Set `ROBOAR_REGISTRY_URL` before importing the SDK to avoid its historical fallback. Start the local registry using the self-hosting steps below. For a remote deployment, use your verified HTTPS REST base including `/v1` for both `REGISTRY_BASE_URL` (server) and `ROBOAR_REGISTRY_URL` (client). The project website is separate.
 
 ```bash
+# From the repository root, in the client shell
+pip install ./sdk/python
 export ROBOAR_REGISTRY_URL=http://localhost:8090/v1
 ```
 
@@ -14,6 +18,7 @@ import asyncio
 
 agent = Agent(
     name="lidar-agent",
+    mcp_host="127.0.0.1",
     capabilities=[
         Capability("get_scan", "Get a LiDAR point-cloud frame", permission="public"),
         Capability("stream_scan", "Stream continuous scans", permission="paid",
@@ -26,16 +31,12 @@ async def get_scan(params):
     return {"pcd_data": "<base64 encoded PCD>"}
 
 asyncio.run(agent.start())
-# ✓ keypair generated at ~/.roboar/agent_key
-# ✓ registered on the configured registry — agent_id = agt_xxxxx
-# ✓ wallet address derived from public key (receive x402 payments immediately)
-# ✓ MCP server online at :11412
-# ✓ discoverable by anyone — humans, AI agents, and other robots
+# The local MCP listener uses port 11412. Only get_scan has a handler here.
 ```
 
 ---
 
-## What RAR does (and doesn't do)
+## What the Robot Agent Registry (RAR) does
 
 RAR stores **identity + discovery metadata + capability definitions + payment terms**. It deliberately does nothing else:
 
@@ -44,7 +45,7 @@ RAR stores **identity + discovery metadata + capability definitions + payment te
 | Store who agents are (Ed25519 identity) | Relay traffic — that's a separate tunnel service |
 | Store what they can do (capabilities) | Custody funds — that's x402 on-chain |
 | Store how to reach them (tunnel endpoint) | Execute capabilities — that's the agent itself |
-| Let anyone discover online agents | Require a server or account to get started |
+| Let anyone discover online agents | Provide network reachability to a listed agent |
 
 RAR is infrastructure, not a product UI. Its primary interface is a REST API; its AI-agent interface is an MCP server.
 
@@ -52,7 +53,7 @@ RAR is infrastructure, not a product UI. Its primary interface is a REST API; it
 
 ## Three paths to registration
 
-### 1. Robot agent (3 lines)
+### 1. Robot agent
 
 The `Agent` class handles everything: keypair generation, registration, MCP server, heartbeat.
 
@@ -60,7 +61,7 @@ The `Agent` class handles everything: keypair generation, registration, MCP serv
 from roboar import Agent, Capability
 import asyncio
 
-agent = Agent(name="my-robot", capabilities=[Capability("ping", "Returns pong")])
+agent = Agent(name="my-robot", mcp_host="127.0.0.1", capabilities=[Capability("ping", "Returns pong")])
 
 @agent.capability("ping")
 async def ping(params): return {"result": "pong"}
@@ -68,12 +69,11 @@ async def ping(params): return {"result": "pong"}
 asyncio.run(agent.start())
 ```
 
-Your robot is now online and discoverable. It also has a deterministic EVM wallet address derived from its Ed25519 public key — ready to receive x402 payments before any human touches the machine.
+After registration, query the configured registry to check discovery. The loopback listener keeps this example local. Remote callers need a reachable endpoint.
 
 ### 2. Human / CLI identity (1 command)
 
 ```bash
-pip install roboar
 roboar identity create --name "Russell's Laptop"
 # Generates Ed25519 keypair, registers a principal identity
 # → agent_id + owner_id, stored locally
@@ -99,18 +99,9 @@ Claude: [calls search_robot_agents(query="LiDAR", online_only=true)]
 
 ---
 
-## How agents get paid
+## Payment terms and permissions
 
-When you mark a capability `permission="paid"`, the agent's MCP server automatically handles the x402 payment flow:
-
-```
-1. Caller invokes get_scan
-2. MCP server → 402 { amount: 0.001, token: USDC, address: 0xABCD...  }
-3. Caller pays on-chain, attaches proof (X-Payment header)
-4. MCP server verifies → executes → returns result
-```
-
-The wallet address is deterministically derived from the agent's Ed25519 public key — so the robot can receive funds from the moment it registers, with no human involvement.
+A capability marked `paid` can advertise a price. The example Python agent returns HTTP 402 with payment terms if the payment header is absent. It does not verify settlement. Treat `authenticated` and `owner_only` as labels until your deployment enforces the corresponding checks. Keep these examples isolated from live actuators and funds.
 
 ---
 
@@ -159,20 +150,13 @@ async def main():
 asyncio.run(main())
 ```
 
-Robot-to-robot calls work the same way — no LLM needed. The tunnel handles NAT traversal transparently.
+Use the reachable MCP endpoint from your deployment. A tunnel or proxy must be configured separately if the caller cannot reach the agent directly.
 
 ---
 
 ## Owner claim
 
-By default, a self-registered agent is `unclaimed`: it runs, is discoverable, and can receive payments — but no human can withdraw the funds yet. Claim it to unlock fund management and policy control:
-
-```bash
-roboar identity claim --agent-id agt_xxx
-# Signs the agent_id with your local private key
-# → you are now the verified owner
-# → can set capability pricing, visibility, withdraw wallet balance
-```
+A self-registered agent starts out unclaimed. Use `POST /v1/agents/:agent_id/claim` with the owner’s public key (`owner_public_key`) and signature over the agent ID (`signature_over_agent_id`). The claim associates the agent with an owner in the registry. Control delegation and fund management are separate concerns.
 
 ---
 
@@ -197,6 +181,7 @@ RAR needs only one binary and one Postgres database.
 ```bash
 # 1. Database
 createdb roboar
+export REGISTRY_BASE_URL=http://localhost:8090/v1
 export DATABASE_URL="postgres://localhost:5432/roboar?sslmode=disable"
 export JWT_SIGNING_KEY="$(openssl rand -hex 32)"
 
@@ -204,20 +189,21 @@ export JWT_SIGNING_KEY="$(openssl rand -hex 32)"
 go run ./cmd/registry
 # → listening on :8090
 
-# 3. Verify
+# 3. Verify from a second terminal
 curl http://localhost:8090/v1/discover/agents
 ```
 
 Point the SDK at your instance:
 
 ```python
-agent = Agent(name="my-robot", registry_url="http://localhost:8090/v1", ...)
+from roboar import Agent
+agent = Agent(name="my-robot", capabilities=[], registry_url="http://localhost:8090/v1", mcp_host="127.0.0.1")
 ```
 
 Or the CLI:
 
 ```bash
-roboar --registry http://localhost:8090/v1 identity create --name "My Laptop"
+roboar identity create --name "My Laptop" --registry-url http://localhost:8090/v1
 ```
 
 ---
@@ -243,7 +229,7 @@ sdk/python/roboar/
 
 ## API reference
 
-Base URL: `https://registry.example.org/v1`
+REST base URL: `https://registry.example.org/v1`. The registry MCP endpoint is at the host root (`https://registry.example.org/mcp`).
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
@@ -255,7 +241,7 @@ Base URL: `https://registry.example.org/v1`
 | `POST` | `/owners` | none | Register owner (Ed25519 public key) |
 | `POST` | `/owners/auth/challenge` | none | Begin Ed25519 challenge-response login |
 | `POST` | `/owners/auth/verify` | none | Verify challenge → JWT |
-| `POST` | `/mcp` | none | Registry MCP server (AI agent entry point) |
+| `POST` | `/identities` | none | Register a principal identity |
 
 ## Status
 
@@ -270,9 +256,9 @@ The following table describes project features and planned work. No public hoste
 | Owner registration + Ed25519 login | ✅ |
 | Public Discovery API | ✅ |
 | Python SDK (`Agent`, `Capability`, `AgentClient`, `PlatformAgent`) | ✅ |
-| x402 payment middleware (MCP) | ✅ basic |
+| Payment terms (MCP) | HTTP 402 response only, no settlement verification |
 | Owner claim flow | ✅ |
-| Tunnel MCP proxy (`/mcp/:agent_id`) | ✅ direct |
+| Remote MCP access | Requires a reachable agent or separately configured proxy |
 | WebSocket config push | Phase 2 |
 | On-chain identity anchoring | Phase 3 |
 | Federation (multi-registry) | Phase 3 |
@@ -283,4 +269,4 @@ The following table describes project features and planned work. No public hoste
 
 Apache-2.0. See [LICENSE](./LICENSE).
 
-[ReinLatch](https://reinlatch.link) maintains a separate project overview and browser simulation.
+[ReinLatch project overview](https://reinlatch.link)
