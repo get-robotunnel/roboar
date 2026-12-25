@@ -1,6 +1,12 @@
-# Robot Agent Registry (RAR)
+# RoboAR | Robot Agent Registry
 
-**Identity, discovery, and capability registry for robot agents** — so any agent on any machine can find and call any robot on the internet, without prior setup.
+RoboAR describes agent identity, advertised capabilities and discovery metadata. [ReinLatch](https://reinlatch.link) investigates whether a specific controller may use those capabilities and how to verify withdrawal. Finding a robot or paying for a service does not grant control.
+
+**Self-hosted examples.** The former registry host is retired. Replace the example addresses with services you control. Set `ROBOAR_REGISTRY_URL` before importing the SDK to avoid its historical fallback. The examples assume a locally running registry for development.
+
+```bash
+export ROBOAR_REGISTRY_URL=http://localhost:8090/v1
+```
 
 ```python
 from roboar import Agent, Capability
@@ -21,7 +27,7 @@ async def get_scan(params):
 
 asyncio.run(agent.start())
 # ✓ keypair generated at ~/.roboar/agent_key
-# ✓ registered at reg.robotunnel.io — agent_id = agt_xxxxx
+# ✓ registered on the configured registry — agent_id = agt_xxxxx
 # ✓ wallet address derived from public key (receive x402 payments immediately)
 # ✓ MCP server online at :11412
 # ✓ discoverable by anyone — humans, AI agents, and other robots
@@ -35,7 +41,7 @@ RAR stores **identity + discovery metadata + capability definitions + payment te
 
 | What RAR does | What RAR doesn't do |
 |---|---|
-| Store who agents are (Ed25519 identity) | Relay traffic — that's [RoboTunnel](https://tunnel.robotunnel.io) |
+| Store who agents are (Ed25519 identity) | Relay traffic — that's a separate tunnel service |
 | Store what they can do (capabilities) | Custody funds — that's x402 on-chain |
 | Store how to reach them (tunnel endpoint) | Execute capabilities — that's the agent itself |
 | Let anyone discover online agents | Require a server or account to get started |
@@ -80,7 +86,7 @@ Human-side agents (laptops, phones, CLI tools) register as `principal` identitie
 Add the registry MCP server to any MCP client (Claude, etc.):
 
 ```
-https://reg.robotunnel.io/mcp
+https://registry.example.org/mcp
 ```
 
 Available tools: `search_robot_agents`, `get_agent_details`, `get_connection_info`, `check_capability_price`, `register_identity`.
@@ -114,10 +120,10 @@ Public — no authentication required.
 
 ```bash
 # Full-text search
-curl "https://reg.robotunnel.io/v1/discover/agents?q=lidar&online=true"
+curl "https://registry.example.org/v1/discover/agents?q=lidar&online=true"
 
 # Get one agent's full details and connection info
-curl "https://reg.robotunnel.io/v1/discover/agents/agt_xxx"
+curl "https://registry.example.org/v1/discover/agents/agt_xxx"
 ```
 
 ```json
@@ -127,8 +133,8 @@ curl "https://reg.robotunnel.io/v1/discover/agents/agt_xxx"
   "status": "online",
   "wallet_address": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
   "connection": {
-    "tunnel_endpoint": "rt://tunnel.robotunnel.io/agt_xxx",
-    "mcp_endpoint": "https://tunnel.robotunnel.io/mcp/agt_xxx"
+    "tunnel_endpoint": "rt://tunnel.example.org/agt_xxx",
+    "mcp_endpoint": "https://tunnel.example.org/mcp/agt_xxx"
   },
   "capabilities": [
     { "name": "get_scan", "permission": "public" },
@@ -146,7 +152,7 @@ from roboar import AgentClient
 import asyncio
 
 async def main():
-    client = AgentClient("https://tunnel.robotunnel.io/mcp/agt_xxx")
+    client = AgentClient("https://tunnel.example.org/mcp/agt_xxx")
     result = await client.call("get_scan", {})
     print(result)  # {"pcd_data": "..."}
 
@@ -237,7 +243,7 @@ sdk/python/roboar/
 
 ## API reference
 
-Base URL: `https://reg.robotunnel.io/v1`
+Base URL: `https://registry.example.org/v1`
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
@@ -253,7 +259,7 @@ Base URL: `https://reg.robotunnel.io/v1`
 
 ## Status
 
-**Live at `https://reg.robotunnel.io`**
+The following table describes project features and planned work. No public hosted registry is assumed.
 
 | Feature | Status |
 |---|---|
@@ -277,4 +283,4 @@ Base URL: `https://reg.robotunnel.io/v1`
 
 Apache-2.0. See [LICENSE](./LICENSE).
 
-Hosted at `reg.robotunnel.io` by [RoboTunnel](https://robotunnel.io). The protocol and this reference implementation are open; the hosted service and commercial operations layer are separate products.
+[ReinLatch](https://reinlatch.link) maintains a separate project overview and browser simulation.
